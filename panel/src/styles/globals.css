@@ -25,6 +25,10 @@
   box-sizing: border-box;
 }
 
+html {
+  scroll-behavior: smooth;
+}
+
 body {
   font-family: var(--font-family);
   background-color: var(--color-surface-alt);
@@ -32,6 +36,11 @@ body {
   margin: 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Seções com âncora no menu da página */
+section[id] {
+  scroll-margin-top: 84px;
 }
 
 /* Scrollbar */

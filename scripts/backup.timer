@@ -1,0 +1,16 @@
+[Unit]
+Description=Timer para Backup Diário do Livre Backend
+Requires=backup.service
+
+[Timer]
+# Executa diariamente às 02:30 (horário de baixa carga)
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=30m
+
+# Se o serviço falhar, não tenta novamente até o próximo agendamento
+# (evita loops de falha)
+OnFailure=
+
+[Install]
+WantedBy=timers.target

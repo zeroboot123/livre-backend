@@ -176,7 +176,7 @@ END$$;
 
 -- Conceder permissões básicas
 GRANT USAGE ON SCHEMA livre_auth TO anon, authenticated;
-GRANT SELECT ON livre_auth.users TO anon, authenticated;
+-- GRANT SELECT ON livre_auth.users TO anon, authenticated; -- REMOVIDO: exporia password_hash e dados sensíveis
 GRANT SELECT, INSERT, UPDATE ON livre_auth.sessions TO authenticated;
 GRANT SELECT ON livre_auth.projects TO anon, authenticated;
 GRANT SELECT ON livre_auth.tenants TO authenticated;

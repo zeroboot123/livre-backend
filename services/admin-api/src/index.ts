@@ -3,6 +3,7 @@ import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
 import multipart from '@fastify/multipart';
+import pino from 'pino';
 import { randomUUID, createHash, randomBytes } from 'node:crypto';
 import {
   GetObjectCommand,
@@ -52,8 +53,45 @@ import { withIdempotency, IdempotencyError } from './services/idempotency.js';
 import { hasTokenScope } from './services/scopes.js';
 import { writeAudit } from './services/audit.js';
 
+// Logger Pino JSON com redação de campos sensíveis
+const logger = pino({
+  level: process.env.LOG_LEVEL || 'info',
+  redact: {
+    paths: [
+      'req.headers.authorization',
+      'req.headers["x-api-key"]',
+      'req.headers.cookie',
+      'req.body.password',
+      'req.body.current_password',
+      'req.body.new_password',
+      'req.body.smtp_password',
+      'req.body.token',
+      'req.body.refresh_token',
+      'req.body.access_token',
+      'req.body.api_key',
+      'req.body.secret',
+      'req.body.password_hash',
+      'req.body.*.password',
+      'req.body.*.secret',
+      'req.body.*.token',
+      'res.headers["set-cookie"]',
+      '*.smtp_password',
+      '*.password_hash',
+      '*.refresh_token',
+      '*.access_token',
+      '*.api_key',
+      '*.secret',
+    ],
+    censor: '[REDACTED]',
+  },
+  formatters: {
+    level: (label) => ({ level: label }),
+  },
+  timestamp: pino.stdTimeFunctions.isoTime,
+});
+
 const app = Fastify({
-  logger: false,
+  logger,
   bodyLimit: (MAX_UPLOAD_MB + 5) * 1024 * 1024,
   // Aceita tanto os caminhos internos ("/schema") quanto o caminho externo
   // com o prefixo do proxy ("/admin/api/schema"). Assim o serviço funciona

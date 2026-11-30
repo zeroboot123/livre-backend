@@ -66,29 +66,29 @@ services:
         max-size: "10m"
         max-file: "3"
 
-  postgrest:
-    image: postgrest/postgrest:v16.5
-    restart: unless-stopped
-    networks:
-      - easypanel
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      PGRST_DB_URI: postgres://${DB_SUPERUSER:-livre_admin}:${DB_SUPERPASS}@postgres:5432/livre_backend
-      PGRST_DB_SCHEMA: public
-      PGRST_DB_ANON_ROLE: anon
-      PGRST_OPENAPI_SERVER_PROXY_URI: ${PUBLIC_URL}/api/rest
-      PGRST_JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
+  # postgrest:
+  #   image: postgrest/postgrest:v16.5
+  #   restart: unless-stopped
+  #   networks:
+  #     - easypanel
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   environment:
+  #     PGRST_DB_URI: postgres://${DB_SUPERUSER:-livre_admin}:${DB_SUPERPASS}@postgres:5432/livre_backend
+  #     PGRST_DB_SCHEMA: public
+  #     PGRST_DB_ANON_ROLE: anon
+  #     PGRST_OPENAPI_SERVER_PROXY_URI: ${PUBLIC_URL}/api/rest
+  #     PGRST_JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 128M
+  #   logging:
+  #     driver: "json-file"
+  #     options:
+  #       max-size: "10m"
+  #       max-file: "3"
 
   auth-service:
     build:
@@ -186,7 +186,7 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://${DB_SUPERUSER:-livre_admin}:${DB_SUPERPASS}@postgres:5432/livre_backend
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
-      POSTGREST_URL: http://postgrest:3000
+      # POSTGREST_URL: http://postgrest:3000  # DESABILITADO: PostgREST removido
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3004/health || exit 1"]
       interval: 15s

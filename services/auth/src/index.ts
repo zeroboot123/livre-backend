@@ -2,6 +2,7 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
 import rateLimit from '@fastify/rate-limit';
+import pino from 'pino';
 import { ZodError } from 'zod';
 import { config } from './config/index.js';
 import { testConnection } from './db/pool.js';
@@ -9,8 +10,37 @@ import { authRoutes } from './routes/auth.js';
 import { adminRoutes } from './routes/admin.js';
 import { healthRoutes } from './routes/health.js';
 
+// Logger Pino JSON com redação de campos sensíveis
+const logger = pino({
+  level: process.env.LOG_LEVEL || (config.nodeEnv === 'production' ? 'info' : 'debug'),
+  redact: {
+    paths: [
+      'req.headers.authorization',
+      'req.headers.cookie',
+      'req.body.password',
+      'req.body.current_password',
+      'req.body.new_password',
+      'req.body.token',
+      'req.body.refresh_token',
+      'req.body.access_token',
+      'req.body.password_hash',
+      'req.body.*.password',
+      'req.body.*.token',
+      'res.headers["set-cookie"]',
+      '*.password_hash',
+      '*.refresh_token',
+      '*.access_token',
+    ],
+    censor: '[REDACTED]',
+  },
+  formatters: {
+    level: (label) => ({ level: label }),
+  },
+  timestamp: pino.stdTimeFunctions.isoTime,
+});
+
 const app = Fastify({
-  logger: config.nodeEnv !== 'test',
+  logger: config.nodeEnv !== 'test' ? logger : false,
 });
 
 // Plugins

@@ -1,0 +1,29 @@
+[Unit]
+Description=Livre Backend - Backup Automático do PostgreSQL + MinIO
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/usuario/livre-backend
+Environment=BACKUP_ROOT=/home/usuario/livre-backend/backups
+Environment=RETENTION_DAYS=7
+Environment=PG_CONTAINER=livre-backend_livre-backend-postgres-1
+Environment=MINIO_VOLUME=livre-backend_livre-backend_minio_data
+Environment=DB_NAME=livre_backend
+Environment=DB_USER=livre_admin
+Environment=MINIO_IMAGE=alpine:3.20
+Environment=EASYPANEL_PROJECT_DIR=/etc/easypanel/projects/livre-backend
+ExecStart=/home/usuario/livre-backend/scripts/backup-host.sh
+User=usuario
+Group=docker
+
+# Logs vão para systemd journal
+StandardOutput=journal
+StandardError=journal
+
+# Timeout generoso para backups grandes
+TimeoutSec=3600
+
+[Install]
+WantedBy=multi-user.target

@@ -67,32 +67,30 @@ services:
           memory: 256M
 
   # ==============================================================
-  # PostgREST - API REST automática
+  # PostgREST - API REST automática (DESABILITADO: schema public vazio, uso via /admin/api/public)
   # ==============================================================
-  postgrest:
-    image: postgrest/postgrest:latest
-    restart: unless-stopped
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      PGRST_DB_URI: postgres://${DB_SUPERUSER:-livre_admin}:${DB_SUPERPASS}@postgres:5432/livre_backend
-      PGRST_DB_SCHEMA: public
-      PGRST_DB_ANON_ROLE: anon
-      PGRST_OPENAPI_SERVER_PROXY_URI: ${PUBLIC_URL:-http://localhost}/api/rest
-      PGRST_JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET}
-    healthcheck:
-      # A imagem do PostgREST não tem shell/curl por padrão; o proxy web do
-      # próprio container é a melhor sonda disponível.
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          memory: 128M
+  # postgrest:
+  #   image: postgrest/postgrest:latest
+  #   restart: unless-stopped
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   environment:
+  #     PGRST_DB_URI: postgres://${DB_SUPERUSER:-livre_admin}:${DB_SUPERPASS}@postgres:5432/livre_backend
+  #     PGRST_DB_SCHEMA: public
+  #     PGRST_DB_ANON_ROLE: anon
+  #     PGRST_OPENAPI_SERVER_PROXY_URI: ${PUBLIC_URL:-http://localhost}/api/rest
+  #     PGRST_JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET}
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ || exit 1"]
+  #     interval: 15s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 15s
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 128M
 
   # ==============================================================
   # Auth Service (Node/TS) - porta 3001 - GET /health
@@ -185,7 +183,7 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://${PG_ADMINUSER}:${PG_ADMINPASS}@postgres:5432/livre_backend
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET}
-      POSTGREST_URL: http://postgrest:3000
+      # POSTGREST_URL: http://postgrest:3000  # DESABILITADO: PostgREST removido
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3004/health || exit 1"]
       interval: 15s

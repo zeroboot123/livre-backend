@@ -59,38 +59,38 @@ services:
         max-file: "3"
 
   # ==============================================================
-  # PostgREST - API REST Automática
+  # PostgREST - API REST Automática (DESABILITADO: schema public vazio, uso via /admin/api/public)
   # ==============================================================
-  postgrest:
-    image: postgrest/postgrest:v12
-    container_name: livre-postgrest
-    restart: unless-stopped
-    networks:
-      - livre_backend_net
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      PGRST_DB_URI: postgres://${PG_AUTHUSER}:${PG_AUTHPASS}@postgres:5432/livre_backend
-      PGRST_DB_SCHEMA: public
-      PGRST_DB_ANON_ROLE: anon
-      PGRST_OPENAPI_SERVER_PROXY_URI: ${PUBLIC_URL:-http://localhost}/api/rest
-      PGRST_JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 5
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-    logging:
-      driver: "json-file"
-      options:
-        max-size: "10m"
-        max-file: "3"
+  # postgrest:
+  #   image: postgrest/postgrest:v12
+  #   container_name: livre-postgrest
+  #   restart: unless-stopped
+  #   networks:
+  #     - livre_backend_net
+  #   depends_on:
+  #     postgres:
+  #       condition: service_healthy
+  #   environment:
+  #     PGRST_DB_URI: postgres://${PG_AUTHUSER}:${PG_AUTHPASS}@postgres:5432/livre_backend
+  #     PGRST_DB_SCHEMA: public
+  #     PGRST_DB_ANON_ROLE: anon
+  #     PGRST_OPENAPI_SERVER_PROXY_URI: ${PUBLIC_URL:-http://localhost}/api/rest
+  #     PGRST_JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "wget -qO- http://localhost:3000/ || exit 1"]
+  #     interval: 15s
+  #     timeout: 5s
+  #     retries: 5
+  #     start_period: 15s
+  #   deploy:
+  #     resources:
+  #       limits:
+  #         memory: 128M
+  #   logging:
+  #     driver: "json-file"
+  #     options:
+  #       max-size: "10m"
+  #       max-file: "3"
 
   # ==============================================================
   # Auth Service - Autenticação (Node.js + TypeScript)
@@ -231,7 +231,7 @@ services:
       NODE_ENV: production
       DATABASE_URL: postgres://${PG_ADMINUSER}:${PG_ADMINPASS}@postgres:5432/livre_backend
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is required}
-      POSTGREST_URL: http://postgrest:3000
+      # POSTGREST_URL: http://postgrest:3000  # DESABILITADO: PostgREST removido
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:3004/health || exit 1"]
       interval: 15s

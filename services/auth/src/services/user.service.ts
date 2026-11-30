@@ -11,7 +11,9 @@ export async function getUser(token: string) {
   `;
 
   if (!user) {
-    throw new Error('Usuário não encontrado');
+    const errUsuarioNaoEncontrado = new Error('Usuário não encontrado');
+    errUsuarioNaoEncontrado.statusCode = 404;
+    throw errUsuarioNaoEncontrado;
   }
 
   return user;

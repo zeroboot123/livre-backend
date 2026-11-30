@@ -1,0 +1,20 @@
+# ==============================================================
+# CRON JOBS PARA BACKUP AUTOMÁTICO - Livre Backend
+# ==============================================================
+# Adicione ao crontab do usuário que roda os containers (ex.: usuario):
+#   crontab -e
+#
+# Ou use systemd timer (backup.timer) - recomendado para VPS com systemd.
+# ==============================================================
+
+# Backup diário às 02:30 (com verificação automática)
+30 2 * * * /home/usuario/livre-backend/scripts/backup-host.sh 7 >> /home/usuario/livre-backend/logs/backup.log 2>&1
+
+# Verificação semanal de integridade (domingo 04:00)
+0 4 * * 0 /home/usuario/livre-backend/scripts/verify-backup.sh $(ls -t /home/usuario/livre-backend/backups/*/postgres_livre_backend.dump | head -1) >> /home/usuario/livre-backend/logs/backup-verify.log 2>&1
+
+# Teste de restauração mensal (primeiro domingo 05:00)
+0 5 * * 0 [ $(date +\%d) -le 7 ] && /home/usuario/livre-backend/scripts/test-restore.sh $(ls -t /home/usuario/livre-backend/backups/*/postgres_livre_backend.dump | head -1) >> /home/usuario/livre-backend/logs/backup-test-restore.log 2>&1
+
+# Limpeza de logs antigos (diário 03:00)
+0 3 * * * find /home/usuario/livre-backend/logs -name "*.log" -mtime +30 -delete

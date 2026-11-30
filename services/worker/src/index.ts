@@ -4,6 +4,16 @@
 // usando `FOR UPDATE SKIP LOCKED` (sem Redis, sem broker externo).
 
 import postgres from 'postgres';
+import pino from 'pino';
+
+const logger = pino({
+  level: process.env.LOG_LEVEL || 'info',
+  redact: {
+    paths: ['*.payload', '*.password', '*.token', '*.secret', '*.api_key'],
+    censor: '[REDACTED]',
+  },
+  timestamp: pino.stdTimeFunctions.isoTime,
+});
 
 const qident = (id: string) => '"' + String(id).replace(/"/g, '""') + '"';
 const DATABASE_URL = process.env.DATABASE_URL || '';
@@ -66,6 +76,8 @@ export async function executeTask(task: TaskRow): Promise<{ ok: boolean; skipped
 export async function runWorker() {
   const db = postgres(DATABASE_URL, { max: 5, idle_timeout: 30, connect_timeout: 10 });
 
+  logger.info({ msg: 'Worker iniciado', pollIntervalMs: POLL_INTERVAL_MS });
+
   while (true) {
     try {
       const tasks = (await db`
@@ -78,10 +90,15 @@ export async function runWorker() {
         FOR UPDATE SKIP LOCKED
       `) as TaskRow[];
 
+      if (tasks.length > 0) {
+        logger.debug({ msg: 'Tarefas encontradas', count: tasks.length });
+      }
+
       for (const task of tasks) {
         try {
           const res = await executeTask(task);
           if ((res as any)?.skipped) continue;
+          logger.info({ msg: 'Tarefa executada', taskId: task.id, taskName: task.name });
         } catch (err: any) {
           // Retry com backoff simples (quadrático).
           const attempts = task.attempts + 1;
@@ -95,10 +112,11 @@ export async function runWorker() {
                 updated_at = now()
             WHERE id = ${task.id}
           `;
+          logger.warn({ msg: 'Tarefa falhou, agendando retry', taskId: task.id, taskName: task.name, attempt: attempts, nextRunInSec: backoffSec, error: err?.message });
         }
       }
     } catch (err) {
-      // log e continuar polling
+      logger.error({ msg: 'Erro no loop do worker', error: String(err) });
     }
 
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));

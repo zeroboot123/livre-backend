@@ -191,20 +191,28 @@ export async function login(input: LoginInput) {
   `;
 
   if (!user) {
-    throw new Error('Credenciais inválidas');
+    const errCredenciais = new Error('Credenciais inválidas');
+    errCredenciais.statusCode = 401;
+    throw errCredenciais;
   }
 
   if (!user.active) {
-    throw new Error('Usuário desativado');
+    const errDesativado = new Error('Usuário desativado');
+    errDesativado.statusCode = 403;
+    throw errDesativado;
   }
 
   if (user.blocked) {
-    throw new Error('Usuário bloqueado');
+    const errBloqueado = new Error('Usuário bloqueado');
+    errBloqueado.statusCode = 403;
+    throw errBloqueado;
   }
 
   const valid = await verifyPassword(input.password, user.password_hash);
   if (!valid) {
-    throw new Error('Credenciais inválidas');
+    const errCredenciais = new Error('Credenciais inválidas');
+    errCredenciais.statusCode = 401;
+    throw errCredenciais;
   }
 
   // Gerar tokens
@@ -254,13 +262,17 @@ export async function refresh(refreshToken: string) {
     `;
 
     if (!session || session.revoked || session.expires_at < new Date()) {
-      throw new Error('Refresh token inválido ou expirado');
+      const errRefreshInvalido = new Error('Refresh token inválido ou expirado');
+      errRefreshInvalido.statusCode = 401;
+      throw errRefreshInvalido;
     }
 
     if (!session.active || session.blocked) {
       // Revogar sessão se usuário estiver bloqueado
       await tx`UPDATE livre_auth.sessions SET revoked = TRUE WHERE id = ${session.id}`;
-      throw new Error('Usuário bloqueado ou desativado');
+      const errBloqueadoRefresh = new Error('Usuário bloqueado ou desativado');
+      errBloqueadoRefresh.statusCode = 403;
+      throw errBloqueadoRefresh;
     }
 
     // Revogar token antigo (rotação)
