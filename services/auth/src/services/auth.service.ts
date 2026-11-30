@@ -6,6 +6,15 @@ import { decryptSecret } from '../utils/secret-box.js';
 import { config } from '../config/index.js';
 import nodemailer from 'nodemailer';
 
+class AppError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode: number) {
+    super(message);
+    this.statusCode = statusCode;
+    Object.setPrototypeOf(this, AppError.prototype);
+  }
+}
+
 interface RegisterInput {
   email: string;
   password: string;
@@ -191,28 +200,20 @@ export async function login(input: LoginInput) {
   `;
 
   if (!user) {
-    const errCredenciais = new Error('Credenciais inválidas');
-    errCredenciais.statusCode = 401;
-    throw errCredenciais;
+    throw new AppError('Credenciais inválidas', 401);
   }
 
   if (!user.active) {
-    const errDesativado = new Error('Usuário desativado');
-    errDesativado.statusCode = 403;
-    throw errDesativado;
+    throw new AppError('Usuário desativado', 403);
   }
 
   if (user.blocked) {
-    const errBloqueado = new Error('Usuário bloqueado');
-    errBloqueado.statusCode = 403;
-    throw errBloqueado;
+    throw new AppError('Usuário bloqueado', 403);
   }
 
   const valid = await verifyPassword(input.password, user.password_hash);
   if (!valid) {
-    const errCredenciais = new Error('Credenciais inválidas');
-    errCredenciais.statusCode = 401;
-    throw errCredenciais;
+    throw new AppError('Credenciais inválidas', 401);
   }
 
   // Gerar tokens
@@ -262,17 +263,13 @@ export async function refresh(refreshToken: string) {
     `;
 
     if (!session || session.revoked || session.expires_at < new Date()) {
-      const errRefreshInvalido = new Error('Refresh token inválido ou expirado');
-      errRefreshInvalido.statusCode = 401;
-      throw errRefreshInvalido;
+      throw new AppError('Refresh token inválido ou expirado', 401);
     }
 
     if (!session.active || session.blocked) {
       // Revogar sessão se usuário estiver bloqueado
       await tx`UPDATE livre_auth.sessions SET revoked = TRUE WHERE id = ${session.id}`;
-      const errBloqueadoRefresh = new Error('Usuário bloqueado ou desativado');
-      errBloqueadoRefresh.statusCode = 403;
-      throw errBloqueadoRefresh;
+      throw new AppError('Usuário bloqueado ou desativado', 403);
     }
 
     // Revogar token antigo (rotação)

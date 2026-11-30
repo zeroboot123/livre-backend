@@ -1,6 +1,15 @@
 import { verifyToken } from '../utils/crypto.js';
 import { sql } from '../db/pool.js';
 
+class AppError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode: number) {
+    super(message);
+    this.statusCode = statusCode;
+    Object.setPrototypeOf(this, AppError.prototype);
+  }
+}
+
 export async function getUser(token: string) {
   const payload = await verifyToken(token);
 
@@ -11,9 +20,7 @@ export async function getUser(token: string) {
   `;
 
   if (!user) {
-    const errUsuarioNaoEncontrado = new Error('Usuário não encontrado');
-    errUsuarioNaoEncontrado.statusCode = 404;
-    throw errUsuarioNaoEncontrado;
+    throw new AppError('Usuário não encontrado', 404);
   }
 
   return user;
