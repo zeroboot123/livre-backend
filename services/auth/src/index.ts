@@ -39,9 +39,9 @@ const logger = pino({
   timestamp: pino.stdTimeFunctions.isoTime,
 });
 
-const app = Fastify({
-  logger: config.nodeEnv !== 'test' ? logger : false,
-});
+const app = Fastify(
+  config.nodeEnv !== 'test' ? { loggerInstance: logger } : { logger: false }
+);
 
 // Plugins
 await app.register(cors, {

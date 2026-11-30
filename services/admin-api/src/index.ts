@@ -91,7 +91,7 @@ const logger = pino({
 });
 
 const app = Fastify({
-  logger,
+  loggerInstance: logger,
   bodyLimit: (MAX_UPLOAD_MB + 5) * 1024 * 1024,
   // Aceita tanto os caminhos internos ("/schema") quanto o caminho externo
   // com o prefixo do proxy ("/admin/api/schema"). Assim o serviço funciona
