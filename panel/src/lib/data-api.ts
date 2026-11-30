@@ -620,3 +620,193 @@ export async function testProjectEmailSettings(
     body: JSON.stringify({ to }),
   });
 }
+
+// ============================================================
+// Backups
+// ============================================================
+export interface BackupJob {
+  id: string;
+  task_id?: string | null;
+  type: string;
+  name: string;
+  status: string;
+  destination?: string | null;
+  file_key?: string | null;
+  size_bytes?: number | null;
+  sha256?: string | null;
+  pg_version?: string | null;
+  error?: string | null;
+  duration_ms?: number | null;
+  finished_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface BackupDashboard {
+  jobs: {
+    total: number;
+    completed: number;
+    failed: number;
+    running: number;
+    cancelled: number;
+  };
+  lastBackup: BackupJob | null;
+  nextSchedule: any | null;
+  storage: {
+    destination: string;
+    retention_days: number;
+    encryption_enabled: boolean;
+    used_bytes: number;
+    capacity_bytes: number;
+  };
+}
+
+export async function fetchBackupDashboard(): Promise<BackupDashboard> {
+  const data = await apiFetch('/backups/dashboard');
+  const fallbackStorage = { destination: 'local', retention_days: 7, encryption_enabled: false, used_bytes: 0, capacity_bytes: 0 };
+  return {
+    jobs: data.jobs ?? { total: 0, completed: 0, failed: 0, running: 0, cancelled: 0 },
+    lastBackup: data.lastBackup ?? null,
+    nextSchedule: data.nextSchedule ?? null,
+    storage: data.storage ?? fallbackStorage,
+  };
+}
+
+export interface BackupJobList {
+  jobs: BackupJob[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export async function fetchBackupJobs(opts?: { status?: string; type?: string }): Promise<BackupJobList> {
+  const qs = new URLSearchParams();
+  if (opts?.status) qs.set('status', opts.status);
+  if (opts?.type) qs.set('type', opts.type);
+  const query = qs.toString();
+  const data = await apiFetch(`/backups${query ? `?${query}` : ''}`);
+  return {
+    jobs: data.jobs ?? [],
+    total: data.total ?? 0,
+    limit: data.limit ?? 50,
+    offset: data.offset ?? 0,
+  };
+}
+
+export async function fetchBackupJob(id: string): Promise<{ job: BackupJob; logs: any[] }> {
+  const data = await apiFetch(`/backups/${encodeURIComponent(id)}`);
+  return { job: data.job, logs: data.logs ?? [] };
+}
+
+export async function createBackupJob(data: {
+  type: 'full' | 'schema' | 'files';
+  schemas?: string[];
+  db?: string;
+  destination?: string;
+  bucket?: string;
+  prefix?: string;
+}): Promise<{ job: BackupJob; task: any }> {
+  const res = await apiFetch('/backups', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+  return res.data;
+}
+
+export async function cancelBackup(id: string) {
+  const data = await apiFetch(`/backups/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+  return data.data;
+}
+
+export async function deleteBackup(id: string) {
+  const data = await apiFetch(`/backups/${encodeURIComponent(id)}/delete`, { method: 'POST' });
+  return data.data;
+}
+
+export async function downloadBackup(id: string) {
+  const res = await fetch(`${apiBase()}/backups/${encodeURIComponent(id)}/download`, {
+    headers: authHeader(),
+  });
+
+  if (res.status === 401) {
+    localStorage.removeItem('access_token');
+    window.location.href = '/admin/login';
+    throw new Error('Sessão expirada');
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data?.error || 'Falha ao baixar o backup');
+  }
+
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  const disposition = res.headers.get('content-disposition');
+  const fileName = disposition?.includes('filename=') ? disposition.split('filename=')[1]?.replace(/"/g, '') : `backup_${id}.dump`;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function restoreBackup(
+  id: string,
+  body: { type: 'restore_full' | 'restore_schema' | 'restore_files'; target_db?: string; schema?: string; object_key?: string }
+) {
+  const data = await apiFetch(`/backups/${encodeURIComponent(id)}/restore`, {
+    method: 'POST',
+    body: JSON.stringify(body),
+  });
+  return data.data;
+}
+
+export interface BackupSchedule {
+  id: string;
+  name: string;
+  type: string;
+  enabled: boolean;
+  frequency: string;
+  time: string;
+  day_of_week: number | null;
+  day_of_month: number | null;
+  schemas: string[];
+  destination: string;
+  retention_days: number;
+  status: string;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function fetchBackupSchedules(): Promise<BackupSchedule[]> {
+  const data = await apiFetch('/backups/schedules');
+  return data.data ?? [];
+}
+
+export async function createBackupSchedule(values: {
+  name?: string;
+  type: 'full' | 'schema' | 'files';
+  enabled?: boolean;
+  frequency?: 'daily' | 'weekly' | 'monthly';
+  time?: string;
+  day_of_week?: number | null;
+  day_of_month?: number | null;
+  schemas?: string[];
+  destination?: string;
+  retention_days?: number;
+}): Promise<BackupSchedule> {
+  const data = await apiFetch('/backups/schedules', {
+    method: 'POST',
+    body: JSON.stringify(values),
+  });
+  return data.data;
+}
+
+export async function updateBackupSchedule(id: string, values: Record<string, any>): Promise<BackupSchedule> {
+  const data = await apiFetch(`/backups/schedules/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(values),
+  });
+  return data.data;
+}

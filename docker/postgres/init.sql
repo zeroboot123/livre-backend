@@ -31,7 +31,8 @@ CREATE TABLE IF NOT EXISTS livre_auth.users (
 CREATE TABLE IF NOT EXISTS livre_auth.sessions (
     id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id         UUID NOT NULL REFERENCES livre_auth.users(id) ON DELETE CASCADE,
-    refresh_token   TEXT NOT NULL,
+    -- Coluna legada: o refresh token é armazenado apenas como hash (refresh_token_hash).
+    refresh_token   TEXT,
     refresh_token_hash TEXT NOT NULL,
     device_info     TEXT,
     ip_address      VARCHAR(45),

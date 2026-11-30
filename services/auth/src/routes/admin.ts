@@ -97,7 +97,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   // DELETE /auth/admin/sessions/:id - Revogar sessão
   app.delete<{ Params: { id: string } }>('/admin/sessions/:id', async (request, reply) => {
-    await sql`UPDATE libre_auth.sessions SET revoked = TRUE WHERE id = ${request.params.id}`;
+    await sql`UPDATE livre_auth.sessions SET revoked = TRUE WHERE id = ${request.params.id}`;
     return { message: 'Sessão revogada' };
   });
 

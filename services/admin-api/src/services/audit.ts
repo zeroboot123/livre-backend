@@ -18,7 +18,7 @@ export type AuditEntry = {
 export async function writeAudit(entry: AuditEntry): Promise<void> {
   try {
     await sql`
-      INSERT INTO libre_auth.audit_log
+      INSERT INTO livre_auth.audit_log
         (user_id, project_id, tenant_id, action, resource, details, ip_address)
       VALUES
         (${entry.userId ?? null}::uuid, ${entry.projectId ?? null}::uuid, ${entry.tenantId ?? null}::uuid,

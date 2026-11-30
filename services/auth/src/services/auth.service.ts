@@ -255,7 +255,7 @@ export async function refresh(refreshToken: string) {
   // ambas criar uma nova sessão válida.
   const result = await sql.begin(async (tx) => {
     const [session] = await tx`
-      SELECT s.id, s.user_id, s.revoked, s.expires_at, u.email, u.active, u.blocked
+      SELECT s.id, s.user_id, s.revoked, s.expires_at, u.email, u.active, u.blocked, u.role
       FROM livre_auth.sessions s
       JOIN livre_auth.users u ON u.id = s.user_id
       WHERE s.refresh_token_hash = ${tokenHash}
@@ -279,7 +279,7 @@ export async function refresh(refreshToken: string) {
     const newAccessToken = await generateAccessToken({
       sub: session.user_id,
       email: session.email,
-      role: 'user',
+      role: session.role || 'user',
     });
 
     const newRefreshToken = await generateRefreshToken();

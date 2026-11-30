@@ -170,6 +170,16 @@ async function confirmAdminPassword(request: any, password: unknown): Promise<bo
   return verifyAdminPassword(value, admin?.password_hash);
 }
 
+/** Guard de permissão: operações de backup/restore exigem role admin. */
+async function requireAdmin(request: any, reply: any): Promise<boolean> {
+  const user = (request as any).user;
+  if (user?.role !== 'admin') {
+    reply.code(403).send({ error: 'Acesso não autorizado' });
+    return false;
+  }
+  return true;
+}
+
 // Health
 app.get('/health', async () => ({
   status: 'ok', service: 'admin-api', timestamp: new Date().toISOString()
@@ -2854,7 +2864,7 @@ app.post('/tasks', async (request: any, reply) => {
       : null;
 
   const [task] = (await sql`
-    INSERT INTO libre_auth.tasks (project_id, name, payload, context_user_id, context_tenant_id, status)
+    INSERT INTO livre_auth.tasks (project_id, name, payload, context_user_id, context_tenant_id, status)
     VALUES (${ctx.projectId}, ${name}, ${JSON.stringify(payload)}::jsonb, ${contextUserId}::uuid, ${contextTenantId}::uuid, 'pending')
     RETURNING id, project_id, name, payload, context_user_id, context_tenant_id, status, attempts, max_attempts, run_at, created_at, updated_at
   `) as any[];
@@ -2868,7 +2878,7 @@ app.get('/tasks', async (request: any, reply) => {
 
   const tasks = (await sql`
     SELECT id, project_id, name, payload, context_user_id, context_tenant_id, status, attempts, max_attempts, last_error, run_at, created_at, updated_at
-    FROM libre_auth.tasks
+    FROM livre_auth.tasks
     WHERE project_id = ${ctx.projectId}
     ORDER BY created_at DESC
     LIMIT 100
@@ -3160,3 +3170,421 @@ try {
   console.error('Erro ao iniciar Admin API:', err);
   process.exit(1);
 }
+
+// ============================================================
+// BACKUPS (dashboard, jobs, schedules, storage, restore)
+// ============================================================
+
+const BACKUP_TASK_NAMES: Record<string, string> = {
+  full: 'backup_full',
+  schema: 'backup_schema',
+  files: 'backup_files',
+};
+
+function backupTaskName(type: string) {
+  return BACKUP_TASK_NAMES[type] || `backup_${type}`;
+}
+
+function backupStamp(d: Date = new Date()) {
+  const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}${String(d.getSeconds()).padStart(2, '0')}`;
+  return ymd;
+}
+
+async function createBackupTask(type: string, payload: Record<string, any>, contextUserId: string | null) {
+  const taskName = backupTaskName(type);
+  const task = await sql`
+    INSERT INTO libre_auth.tasks (project_id, name, payload, context_user_id, context_tenant_id, status)
+    VALUES (NULL, ${taskName}, ${JSON.stringify(payload)}::jsonb, ${contextUserId}, NULL, 'pending')
+    RETURNING id, project_id, name, payload, context_user_id, context_tenant_id, status, attempts, max_attempts, last_error, run_at, created_at, updated_at
+  ` as any[];
+  return task[0];
+}
+
+async function createBackupJob(params: {
+  type: string;
+  name: string;
+  schemas?: string[];
+  db?: string;
+  destination?: string;
+  bucket?: string;
+  prefix?: string;
+  contextUserId?: string | null;
+}): Promise<{ job: any; task: any }> {
+  const { type, name, schemas, db, destination, bucket, prefix, contextUserId } = params;
+  const job = await sql`
+    INSERT INTO libre_auth.backup_jobs (task_id, type, name, status, destination, run_at, context_user_id)
+    VALUES (NULL, ${type}, ${name}, 'pending', ${destination || 'local'}, now(), ${contextUserId ?? null})
+    RETURNING *
+  ` as any[];
+  const created = job[0];
+  const payload: Record<string, any> = { job_id: created.id, type, destination: destination || 'local' };
+  if (schemas && schemas.length) payload.schemas = schemas;
+  if (db) payload.db = db;
+  if (bucket) payload.bucket = bucket;
+  if (prefix) payload.prefix = prefix;
+  const task = await createBackupTask(type, payload, contextUserId ?? null);
+  await sql`UPDATE libre_auth.backup_jobs SET task_id = ${task.id} WHERE id = ${created.id}`;
+  return { job: created, task };
+}
+
+// Dashboard de backups: totais, último backup, storage e próximo agendamento.
+app.get('/backups/dashboard', async () => {
+  const [jobs] = await sql`
+    SELECT
+      COUNT(*)::int AS total,
+      COUNT(*) FILTER (WHERE status = 'completed')::int AS completed,
+      COUNT(*) FILTER (WHERE status = 'failed')::int AS failed,
+      COUNT(*) FILTER (WHERE status = 'running')::int AS running,
+      COUNT(*) FILTER (WHERE status = 'cancelled')::int AS cancelled
+    FROM libre_auth.backup_jobs
+  ` as any[];
+  const [lastBackup] = await sql`
+    SELECT id, task_id, type, name, status, size_bytes, sha256, pg_version, error, finished_at, created_at, updated_at
+    FROM libre_auth.backup_jobs
+    ORDER BY finished_at DESC NULLS LAST, created_at DESC
+    LIMIT 1
+  ` as any[];
+  const schedules = (await sql`
+    SELECT id, name, type, enabled, frequency, time, day_of_week, day_of_month, schemas, destination, retention_days, status, last_run_at, next_run_at, created_at, updated_at
+    FROM libre_auth.backup_schedules
+    ORDER BY created_at DESC
+  `) as any[];
+  const nextSchedule = schedules.find((s) => s.enabled && s.status === 'active') || null;
+  const [config] = await sql`
+    SELECT destination, retention_days, encryption_enabled FROM libre_auth.backup_configurations WHERE id = 1
+  ` as any[];
+  const [agg] = await sql`
+    SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM libre_auth.backup_jobs WHERE status = 'completed'
+  ` as any[];
+  const capacityBytes = Number(process.env.BACKUP_STORAGE_CAPACITY_MB || '51200') * 1024 * 1024;
+
+  return {
+    data: {
+      jobs: {
+        total: jobs?.total ?? 0,
+        completed: jobs?.completed ?? 0,
+        failed: jobs?.failed ?? 0,
+        running: jobs?.running ?? 0,
+        cancelled: jobs?.cancelled ?? 0,
+      },
+      lastBackup,
+      nextSchedule,
+      storage: {
+        destination: config?.destination ?? 'local',
+        retention_days: config?.retention_days ?? 7,
+        encryption_enabled: !!config?.encryption_enabled,
+        used_bytes: agg?.total_bytes ?? 0,
+        capacity_bytes: capacityBytes,
+      },
+    },
+  };
+});
+
+// Criar backup manual (full / schema / files) → task na fila.
+app.post('/backups', async (request: any, reply) => {
+  if (!(await requireAdmin(request, reply))) return;
+  const body = request.body || {};
+  const type = String(body.type || 'full');
+  if (!['full', 'schema', 'files'].includes(type)) {
+    return reply.code(400).send({ error: 'Tipo de backup inválido. Use: full, schema ou files' });
+  }
+  const schemas: string[] = Array.isArray(body.schemas)
+    ? body.schemas.map((s: any) => String(s)).filter((s: string) => /^[a-z_][a-z0-9_]*$/.test(s))
+    : [];
+  const stamp = backupStamp();
+  const jobName = `${type}_${stamp}`;
+
+  try {
+    const { job, task } = await createBackupJob({
+      type,
+      name: jobName,
+      schemas,
+      db: body.db ? String(body.db) : process.env.PGDATABASE || undefined,
+      destination: body.destination ? String(body.destination) : undefined,
+      bucket: body.bucket ? String(body.bucket) : undefined,
+      prefix: body.prefix ? String(body.prefix) : undefined,
+      contextUserId: (request as any).user?.sub ?? null,
+    });
+
+    return reply.code(201).send({ data: { job, task } });
+  } catch (err: any) {
+    return reply.code(500).send({ error: err.message || 'Erro ao criar backup' });
+  }
+});
+
+// Listar jobs de backup (histórico) com filtros.
+app.get('/backups', async (request: any, reply) => {
+  const status = String(request.query?.status || '');
+  const type = String(request.query?.type || '');
+  const projectId = String(request.query?.project_id || '');
+  const schema = String(request.query?.schema || '');
+  const limit = Math.min(Math.max(parseInt(String(request.query?.limit || '50'), 10) || 50, 1), 200);
+  const offset = Math.max(parseInt(String(request.query?.offset || '0'), 10) || 0, 0);
+
+  const conditions: string[] = [];
+  const params: any[] = [];
+  if (status) { params.push(status); conditions.push(`status = $${params.length}`); }
+  if (type) { params.push(type); conditions.push(`type = $${params.length}`); }
+  if (projectId) { params.push(projectId); conditions.push(`project_id = $${params.length}`); }
+  if (schema) { params.push(schema); conditions.push(`schema_name = $${params.length}`); }
+  const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const jobs = (await sql.unsafe(
+    `SELECT id, task_id, type, name, status, destination, file_key, size_bytes, sha256, pg_version, error, duration_ms, finished_at, created_at, updated_at
+    FROM libre_auth.backup_jobs
+    ${where}
+    ORDER BY created_at DESC
+    LIMIT $${limit} OFFSET $${offset}`,
+    [...params, limit, offset]
+  )) as any[];
+
+  const [{ total }] = await sql.unsafe(
+    `SELECT COUNT(*)::int AS total FROM libre_auth.backup_jobs
+    ${where}`,
+    params
+  ) as any[];
+
+  return { data: { jobs, total, limit, offset } };
+});
+
+// Storage atual (destino, retentção, capacidade e uso).
+app.get('/backups/storage', async () => {
+  const [config] = await sql`
+    SELECT destination, retention_days, encryption_enabled FROM libre_auth.backup_configurations WHERE id = 1
+  ` as any[];
+  const [agg] = await sql`
+    SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM libre_auth.backup_jobs WHERE status = 'completed'
+  ` as any[];
+  const capacityBytes = Number(process.env.BACKUP_STORAGE_CAPACITY_MB || '51200') * 1024 * 1024;
+  return {
+    data: {
+      destination: config?.destination ?? 'local',
+      retention_days: config?.retention_days ?? 7,
+      encryption_enabled: !!config?.encryption_enabled,
+      used_bytes: agg?.total_bytes ?? 0,
+      capacity_bytes: capacityBytes,
+    },
+  };
+});
+
+// Listar schedules de backup.
+app.get('/backups/schedules', async () => {
+  const schedules = (await sql`
+    SELECT id, name, type, enabled, frequency, time, day_of_week, day_of_month, schemas, destination, retention_days, status, last_run_at, next_run_at, created_at, updated_at
+    FROM libre_auth.backup_schedules
+    ORDER BY created_at DESC
+  `) as any[];
+  return { data: schedules };
+});
+
+// Criar schedule de backup (dispara task conforme frequência).
+app.post('/backups/schedules', async (request: any, reply) => {
+  if (!(await requireAdmin(request, reply))) return;
+  const body = request.body || {};
+  const type = String(body.type || 'full');
+  const name = String(body.name || `backup_${type}`);
+  const enabled = body.enabled === undefined ? true : !!body.enabled;
+  const frequency = ['daily', 'weekly', 'monthly'].includes(String(body.frequency || 'daily')) ? String(body.frequency) : 'daily';
+  const time = String(body.time || '03:00');
+  const dayOfWeek = body.day_of_week != null ? Number(body.day_of_week) : null;
+  const dayOfMonth = body.day_of_month != null ? Number(body.day_of_month) : null;
+  const schemas = Array.isArray(body.schemas) ? body.schemas.map((s: any) => String(s)) : [];
+  const destination = String(body.destination || 'local');
+  const retentionDays = Number(body.retention_days || 7);
+
+  let nextRunAt: Date | null = null;
+  if (enabled) {
+    const [hour, minute] = time.split(':').map((v) => Number(v) || 0);
+    const base = new Date();
+    base.setSeconds(0, 0);
+    base.setHours(hour, minute, 0, 0);
+    if (frequency === 'weekly' && dayOfWeek != null) {
+      const delta = (dayOfWeek - base.getDay() + 7) % 7 || 7;
+      base.setDate(base.getDate() + delta);
+    } else if (frequency === 'monthly' && dayOfMonth != null) {
+      base.setDate(Math.min(dayOfMonth, 28));
+    }
+    nextRunAt = new Date(base.getTime() + (frequency === 'weekly' ? 7 * 24 * 3600 * 1000 : frequency === 'monthly' ? 30 * 24 * 3600 * 1000 : 24 * 3600 * 1000));
+  }
+
+  const schedule = await sql`
+    INSERT INTO libre_auth.backup_schedules (name, type, enabled, frequency, time, day_of_week, day_of_month, schemas, destination, retention_days, status, next_run_at)
+    VALUES (${name}, ${type}, ${enabled}, ${frequency}, ${time}, ${dayOfWeek}, ${dayOfMonth}, ${JSON.stringify(schemas)}::jsonb, ${destination}, ${retentionDays}, ${enabled ? 'active' : 'paused'}, ${enabled ? nextRunAt : null})
+    RETURNING *
+  ` as any[];
+
+  if (enabled) {
+    const payload: Record<string, any> = { type, schemas, destination };
+    if (type === 'full') payload.db = process.env.PGDATABASE || 'libre_backend';
+    await createBackupTask(type, payload, (request as any).user?.sub ?? null);
+  }
+
+  return reply.code(201).send({ data: schedule[0] });
+});
+
+app.patch('/backups/schedules/:id', async (request: any, reply) => {
+  if (!(await requireAdmin(request, reply))) return;
+  const id = String(request.params?.id || '');
+  const body = request.body || {};
+  const sets: string[] = [];
+  const values: any[] = [];
+  if (body.name !== undefined) { values.push(String(body.name)); sets.push(`name = $${values.length}`); }
+  if (body.type !== undefined) { values.push(String(body.type)); sets.push(`type = $${values.length}`); }
+  if (body.enabled !== undefined) { values.push(!!body.enabled); sets.push(`enabled = $${values.length}`); }
+  if (body.frequency !== undefined) { values.push(String(body.frequency)); sets.push(`frequency = $${values.length}`); }
+  if (body.time !== undefined) { values.push(String(body.time)); sets.push(`time = $${values.length}`); }
+  if (body.day_of_week !== undefined) { values.push(Number(body.day_of_week)); sets.push(`day_of_week = $${values.length}`); }
+  if (body.day_of_month !== undefined) { values.push(Number(body.day_of_month)); sets.push(`day_of_month = $${values.length}`); }
+  if (body.schemas !== undefined) { values.push(JSON.stringify(Array.isArray(body.schemas) ? body.schemas.map(String) : [])); sets.push(`schemas = $${values.length}`); }
+  if (body.destination !== undefined) { values.push(String(body.destination)); sets.push(`destination = $${values.length}`); }
+  if (body.retention_days !== undefined) { values.push(Number(body.retention_days)); sets.push(`retention_days = $${values.length}`); }
+  if (!sets.length) return reply.code(400).send({ error: 'Nenhum campo válido informado' });
+  values.push(id);
+  const updated = await sql.unsafe(
+    `UPDATE libre_auth.backup_schedules
+     SET ${sets.join(', ')}, updated_at = now()
+     WHERE id = $${values.length}
+     RETURNING *`,
+    values
+  ) as any[];
+  if (!updated[0]) return reply.code(404).send({ error: 'Schedule não encontrado' });
+
+  if (body.enabled !== undefined) {
+    const scheduleType = String(updated[0].type);
+    if (updated[0].enabled) {
+      const payload: Record<string, any> = { type: scheduleType, schemas: updated[0].schemas, destination: updated[0].destination };
+      if (scheduleType === 'full') payload.db = process.env.PGDATABASE || 'libre_backend';
+      await createBackupTask(scheduleType, payload, (request as any).user?.sub ?? null);
+    } else {
+      await sql`UPDATE libre_auth.backup_schedules SET status = 'paused', updated_at = now() WHERE id = ${id}`;
+    }
+  }
+
+  return { data: updated[0] };
+});
+
+// Detalhe do job + logs.
+app.get('/backups/:id', async (request: any, reply) => {
+  const id = String(request.params?.id || '');
+  const [job] = await sql`
+    SELECT id, task_id, type, name, status, destination, file_key, size_bytes, sha256, pg_version, error, duration_ms, finished_at, created_at, updated_at
+    FROM libre_auth.backup_jobs
+    WHERE id = ${id}
+  ` as any[];
+  if (!job) return reply.code(404).send({ error: 'Backup não encontrado' });
+  const logs = (await sql`
+    SELECT id, job_id, level, message, created_at
+    FROM libre_auth.backup_logs
+    WHERE job_id = ${id}
+    ORDER BY created_at DESC
+    LIMIT 200
+  `) as any[];
+  return { data: { job, logs } };
+});
+
+// Cancelar execução pendente.
+app.post('/backups/:id/cancel', async (request: any, reply) => {
+  const id = String(request.params?.id || '');
+  const [job] = await sql`
+    SELECT id, task_id, status FROM libre_auth.backup_jobs WHERE id = ${id}
+  ` as any[];
+  if (!job) return reply.code(404).send({ error: 'Backup não encontrado' });
+  if (job.status === 'pending') {
+    await sql`UPDATE libre_auth.tasks SET status = 'cancelled', updated_at = now() WHERE id = ${job.task_id} AND status = 'pending'`;
+    await sql`UPDATE libre_auth.backup_jobs SET status = 'cancelled', updated_at = now() WHERE id = ${id}`;
+  }
+  const [updated] = await sql`
+    UPDATE libre_auth.backup_jobs SET status = 'cancelled', updated_at = now() WHERE id = ${id} RETURNING *
+  ` as any[];
+  return { data: updated };
+});
+
+// Excluir arquivo de backup do destino (local ou storage).
+app.post('/backups/:id/delete', async (request: any, reply) => {
+  if (!(await requireAdmin(request, reply))) return;
+  const id = String(request.params?.id || '');
+  const [job] = await sql`
+    SELECT id, type, destination, file_key FROM libre_auth.backup_jobs WHERE id = ${id}
+  ` as any[];
+  if (!job) return reply.code(404).send({ error: 'Backup não encontrado' });
+
+  const key = String(job.file_key || '');
+  if (key) {
+    if (job.destination === 'minio' || job.destination === 's3') {
+      try {
+        await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));
+      } catch {
+        /* best-effort */
+      }
+    } else {
+      try {
+        const { rm } = await import('node:fs/promises');
+        await rm(`/backups/${key}`, { force: true });
+      } catch {
+        /* best-effort */
+      }
+    }
+  }
+  const [updated] = await sql`
+    UPDATE libre_auth.backup_jobs SET status = 'deleted', updated_at = now() WHERE id = ${id} RETURNING *
+  ` as any[];
+  return { data: updated };
+});
+
+// Download do arquivo de backup (stream do storage/local).
+app.get('/backups/:id/download', async (request: any, reply) => {
+  const id = String(request.params?.id || '');
+  const [job] = await sql`
+    SELECT id, type, destination, file_key, size_bytes FROM libre_auth.backup_jobs WHERE id = ${id}
+  ` as any[];
+  if (!job) return reply.code(404).send({ error: 'Backup não encontrado' });
+  const key = String(job.file_key || '');
+  if (!key) return reply.code(400).send({ error: 'Backup sem arquivo associado' });
+
+  if (job.destination === 'minio' || job.destination === 's3') {
+    const obj = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }));
+    reply.type('application/octet-stream');
+    return reply.send(obj.Body);
+  }
+
+  const { createReadStream } = await import('node:fs');
+  const stream = createReadStream(`/backups/${key}`);
+  reply.type('application/octet-stream');
+  return reply.send(stream);
+});
+
+// Criar restore (full / schema / files) → task na fila.
+app.post('/backups/:id/restore', async (request: any, reply) => {
+  if (!(await requireAdmin(request, reply))) return;
+  const id = String(request.params?.id || '');
+  const [job] = await sql`
+    SELECT id, type, name, status, destination, file_key FROM libre_auth.backup_jobs WHERE id = ${id}
+  ` as any[];
+  if (!job) return reply.code(404).send({ error: 'Backup não encontrado' });
+
+  const body = request.body || {};
+  const restoreType = String(body.type || `restore_${job.type || 'full'}`);
+  if (!['restore_full', 'restore_schema', 'restore_files'].includes(restoreType)) {
+    return reply.code(400).send({ error: 'Tipo de restore inválido' });
+  }
+
+  const payload: Record<string, any> = {
+    job_id: job.id,
+    source_job_id: job.id,
+    type: restoreType,
+    destination: job.destination,
+    file_key: job.file_key,
+  };
+  if (body.target_db) payload.target_db = String(body.target_db);
+  if (body.schema) payload.schema = String(body.schema);
+  if (body.object_key) payload.object_key = String(body.object_key);
+
+  const task = await createBackupTask('restore', payload, (request as any).user?.sub ?? null);
+  const [created] = await sql`
+    INSERT INTO libre_auth.backup_jobs (task_id, type, name, status, destination, run_at, context_user_id, error)
+    VALUES (${task.id}, ${restoreType}, ${String(job.name)}, 'pending', ${job.destination || 'local'}, now(), ${(request as any).user?.sub ?? null}, NULL)
+    RETURNING *
+  ` as any[];
+
+  return reply.code(201).send({ data: { job: created, task } });
+});

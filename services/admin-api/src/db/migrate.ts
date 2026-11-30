@@ -114,10 +114,10 @@ export async function runMigrations() {
   // ── Fase 7: escopos de token da API pública ───────────────────
   // Tokens novos podem receber escopos (read/write/rpc/auth). Tokens legados
   // sem escopo continuam com acesso total (compatibilidade com clientes ativos).
-  await sql`ALTER TABLE libre_auth.api_tokens ADD COLUMN IF NOT EXISTS permissions jsonb NOT NULL DEFAULT '{}';`;
+  await sql`ALTER TABLE livre_auth.api_tokens ADD COLUMN IF NOT EXISTS permissions jsonb NOT NULL DEFAULT '{}';`;
 
   // ── Fase 7: revoga SELECT amplo sobre usuários para anon/authenticated ──
-  await sql`REVOKE SELECT ON libre_auth.users FROM anon, authenticated`;
+  await sql`REVOKE SELECT ON livre_auth.users FROM anon, authenticated`;
 
   // ── RLS (regras de privacidade por linha) ──────────────────
   await sql`
@@ -369,9 +369,9 @@ export async function runMigrations() {
 
   // ── Fase 5: tabela de tasks (fila de execução) ────────────────
   await sql`
-    CREATE TABLE IF NOT EXISTS libre_auth.tasks (
+    CREATE TABLE IF NOT EXISTS livre_auth.tasks (
       id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
-      project_id uuid NOT NULL REFERENCES libre_auth.projects(id) ON DELETE CASCADE,
+      project_id uuid NOT NULL REFERENCES livre_auth.projects(id) ON DELETE CASCADE,
       name text NOT NULL,
       payload jsonb NOT NULL DEFAULT '{}'::jsonb,
       context_user_id uuid,
@@ -389,12 +389,131 @@ export async function runMigrations() {
 
   await sql`
     CREATE INDEX IF NOT EXISTS idx_tasks_pending
-      ON libre_auth.tasks (status, run_at)
+      ON livre_auth.tasks (status, run_at)
       WHERE status = 'pending'
   `;
 
   await sql`
     CREATE INDEX IF NOT EXISTS idx_tasks_project_status
-      ON libre_auth.tasks (project_id, status)
+      ON livre_auth.tasks (project_id, status)
+  `;
+
+  // tasks.project_id passa a aceitar NULL (tarefas de sistema, ex.: backups).
+  await sql`
+    ALTER TABLE livre_auth.tasks
+      ALTER COLUMN project_id DROP NOT NULL
+  `;
+
+  // ── Fase 6: módulo de backups (jobs, arquivos, schedules, config, logs) ──
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS livre_auth.backup_jobs (
+      id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+      task_id uuid,
+      type text NOT NULL,
+      name text NOT NULL,
+      project_id uuid REFERENCES livre_auth.projects(id) ON DELETE CASCADE,
+      schema_name text,
+      status text NOT NULL DEFAULT 'pending',
+      destination text NOT NULL DEFAULT 'local',
+      file_key text,
+      size_bytes bigint,
+      sha256 text,
+      pg_version text,
+      error text,
+      duration_ms int,
+      context_user_id uuid,
+      run_at timestamptz NOT NULL DEFAULT now(),
+      started_at timestamptz,
+      finished_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_backup_jobs_status
+      ON livre_auth.backup_jobs (status, created_at DESC)
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_backup_jobs_project_status
+      ON livre_auth.backup_jobs (project_id, status)
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS livre_auth.backup_files (
+      id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+      job_id uuid NOT NULL REFERENCES livre_auth.backup_jobs(id) ON DELETE CASCADE,
+      bucket text NOT NULL,
+      object_key text NOT NULL,
+      size_bytes bigint,
+      sha256 text,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS livre_auth.backup_schedules (
+      id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+      name text NOT NULL,
+      type text NOT NULL DEFAULT 'full',
+      enabled boolean NOT NULL DEFAULT true,
+      frequency text NOT NULL DEFAULT 'daily',
+      time text NOT NULL DEFAULT '03:00',
+      day_of_week int,
+      day_of_month int,
+      schemas jsonb NOT NULL DEFAULT '[]'::jsonb,
+      project_id uuid REFERENCES livre_auth.projects(id) ON DELETE CASCADE,
+      destination text NOT NULL DEFAULT 'local',
+      retention_days int NOT NULL DEFAULT 7,
+      status text NOT NULL DEFAULT 'active',
+      last_run_at timestamptz,
+      next_run_at timestamptz,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS livre_auth.backup_configurations (
+      id int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      destination text NOT NULL DEFAULT 'local',
+      retention_days int NOT NULL DEFAULT 7,
+      encryption_enabled boolean NOT NULL DEFAULT false,
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+
+  await sql`
+    INSERT INTO livre_auth.backup_configurations (id, destination, retention_days, encryption_enabled)
+    SELECT 1, 'local', 7, false
+    WHERE NOT EXISTS (SELECT 1 FROM livre_auth.backup_configurations WHERE id = 1)
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS livre_auth.backup_logs (
+      id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+      job_id uuid REFERENCES livre_auth.backup_jobs(id) ON DELETE CASCADE,
+      level text NOT NULL DEFAULT 'info',
+      message text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now()
+    )
+  `;
+
+  await sql`
+    CREATE TABLE IF NOT EXISTS livre_auth.backup_storage_destinations (
+      id uuid PRIMARY KEY DEFAULT uuid_generate_v4(),
+      name text NOT NULL UNIQUE,
+      type text NOT NULL,
+      endpoint text,
+      bucket text,
+      prefix text NOT NULL DEFAULT '',
+      region text,
+      status text NOT NULL DEFAULT 'active',
+      created_at timestamptz NOT NULL DEFAULT now(),
+      updated_at timestamptz NOT NULL DEFAULT now()
+    )
   `;
 }
