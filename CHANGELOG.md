@@ -11,6 +11,14 @@ em versões MINOR. A partir de `1.0.0`, mudanças incompatíveis exigem MAJOR.
 ## [Não lançado]
 
 ### Adicionado
+- Módulo **Backups** no admin-api e worker: endpoints de listagem, dashboard,
+  storage, schedules, detalhe, cancelamento, exclusão, download e restore
+  (`/backups`), com tarefas de backup (`backup_full`, `backup_schema`,
+  `backup_files`) e restore (`backup_restore`) na fila, retenção aplicada e
+  cliente S3 para destino MinIO/S3.
+- Tela `/backups` no painel com dashboard, backup manual, agendamento,
+  histórico, storage e restore.
+
 - Documentação avançada da API de autenticação em `docs/api/auth-endpoints.md`:
   fluxo de tokens (access/refresh), setup, login, refresh, logout, troca de senha,
   recuperação de senha (forgot/reset) e rotas administrativas de usuários/sessões,
