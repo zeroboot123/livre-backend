@@ -3163,14 +3163,6 @@ try {
   console.error('❌ MinIO indisponível (uploads desativados):', err);
 }
 
-try {
-  await app.listen({ port: PORT, host: '0.0.0.0' });
-  console.log(`✅ Admin API rodando na porta ${PORT}`);
-} catch (err) {
-  console.error('Erro ao iniciar Admin API:', err);
-  process.exit(1);
-}
-
 // ============================================================
 // BACKUPS (dashboard, jobs, schedules, storage, restore)
 // ============================================================
@@ -3588,3 +3580,16 @@ app.post('/backups/:id/restore', async (request: any, reply) => {
 
   return reply.code(201).send({ data: { job: created, task } });
 });
+
+// ============================================================
+// INICIALIZAÇÃO DO SERVIDOR
+// O listen precisa ocorrer DEPOIS de todas as rotas registradas;
+// Fastify v5 lança FST_ERR_INSTANCE_ALREADY_LISTENING caso contrário.
+// ============================================================
+try {
+  await app.listen({ port: PORT, host: '0.0.0.0' });
+  console.log(`✅ Admin API rodando na porta ${PORT}`);
+} catch (err) {
+  console.error('Erro ao iniciar Admin API:', err);
+  process.exit(1);
+}
