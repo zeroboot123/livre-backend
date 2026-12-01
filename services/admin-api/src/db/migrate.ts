@@ -119,6 +119,10 @@ export async function runMigrations() {
   // ── Fase 7: revoga SELECT amplo sobre usuários para anon/authenticated ──
   await sql`REVOKE SELECT ON livre_auth.users FROM anon, authenticated`;
 
+  // ── Papel do usuário da plataforma (admin/user) ───────────────
+  // Bancos criados por versões antigas do init.sql não tinham esta coluna.
+  await sql`ALTER TABLE livre_auth.users ADD COLUMN IF NOT EXISTS role varchar(50) NOT NULL DEFAULT 'user'`;
+
   // ── RLS (regras de privacidade por linha) ──────────────────
   await sql`
     CREATE TABLE IF NOT EXISTS livre_auth.rls_rules (

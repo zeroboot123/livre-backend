@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS livre_auth.users (
     email           VARCHAR(255) UNIQUE NOT NULL,
     password_hash   TEXT NOT NULL,
     name            VARCHAR(255) NOT NULL,
+    role            VARCHAR(50) NOT NULL DEFAULT 'user',
     email_confirmed BOOLEAN DEFAULT FALSE,
     email_token     UUID DEFAULT uuid_generate_v4(),
     active          BOOLEAN DEFAULT TRUE,
